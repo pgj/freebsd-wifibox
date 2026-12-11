@@ -14,3 +14,8 @@
 #          Useful for troubleshooting, but mostly makes sense when
 #          read together with the source code.
 loglevel=warn
+
+# Opt in only when the guest publishes DHCP changes and the FreeBSD host
+# uses dhcpcd 10.5.3 to manage wifibox0. Leave disabled for dhclient,
+# static addresses and guests without the notification hook.
+dhcpcd_renew_on_guest_change=no

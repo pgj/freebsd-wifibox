@@ -43,6 +43,7 @@ KERNEL_PATH=$(${SYSCTL} -n kern.module_path | ${SED} -E 's/^([^;]*);.*/\1/')
 : "${HEAD:=/usr/bin/head}"
 : "${SLEEP:=/bin/sleep}"
 : "${PGREP:=/bin/pgrep}"
+: "${PWAIT:=/bin/pwait}"
 : "${KILL:=/bin/kill}"
 : "${RM:=/bin/rm}"
 : "${CU:=/usr/bin/cu}"
@@ -66,6 +67,8 @@ WIFIBOX_VM="wifibox"
 
 UDS_PASSTHRU_DAEMON_ID="wifibox-uds-passthru"
 VM_MANAGER_DAEMON_ID="wifibox-vm-manager"
+DHCP_WATCH_DAEMON_ID="wifibox-dhcp-watch"
+DHCP_WATCH_PIDFILE="${RUNDIR}/dhcp-watch.pid"
 
 log() {
     local _type="$1"
@@ -458,6 +461,71 @@ destroy_vm() {
     fi
 }
 
+get_dhcp_watch_pid() {
+    [ -f "${DHCP_WATCH_PIDFILE}" ] || return 1
+    ${PGREP} -L -F "${DHCP_WATCH_PIDFILE}" -u 0 -x daemon 2>/dev/null
+}
+
+dhcp_watch_start() {
+    local _watch="${PREFIX}/sbin/wifibox-dhcp-watch"
+    local _directory="${RUNDIR}/appliance/local"
+    local _config="${CONFDIR}/core.conf"
+    local dhcpcd_renew_on_guest_change=no
+    local _pid
+
+    [ -f "${_config}" ] || return 0
+    # shellcheck source=./etc/core.conf.sample
+    . "${_config}"
+    [ "${dhcpcd_renew_on_guest_change}" = "yes" ] || return 0
+
+    if [ "${WIFIBOX_IF}" != "wifibox0" ]; then
+	log warn "DHCP watcher only supports wifibox0"
+	return 1
+    fi
+
+    _pid="$(get_dhcp_watch_pid)" || _pid=""
+    if [ -n "${_pid}" ]; then
+	log debug "DHCP watcher is already running as PID ${_pid}"
+	return 0
+    fi
+
+    if [ ! -x "${_watch}" ] || [ ! -d "${_directory}" ]; then
+	log warn "DHCP watcher or appliance directory is missing, skipping"
+	return 1
+    fi
+
+    log info "Starting DHCP watcher"
+    # Lock the supervisor PID file outside the guest's shared directory.
+    # Match the watcher's renewal interval across automatic restarts.
+    if ! ${DAEMON} -f -R 65 -P "${DHCP_WATCH_PIDFILE}" \
+	    -t "${DHCP_WATCH_DAEMON_ID}" \
+	    -S -T "${DHCP_WATCH_DAEMON_ID}" \
+	    "${_watch}" "${_directory}"; then
+	log warn "Could not start DHCP watcher"
+	return 1
+    fi
+}
+
+dhcp_watch_stop() {
+    local _pid
+
+    _pid="$(get_dhcp_watch_pid)" || _pid=""
+    [ -z "${_pid}" ] && return 0
+
+    log info "Stopping DHCP watcher"
+    if ! ${KILL} -TERM "${_pid}" 2>/dev/null; then
+	[ -z "$(get_dhcp_watch_pid)" ] && return 0
+	log warn "Could not signal DHCP watcher supervisor"
+	return 1
+    fi
+
+    if ! ${PWAIT} -t 5 "${_pid}" 2>/dev/null; then
+	[ -z "$(get_dhcp_watch_pid)" ] && return 0
+	log warn "Could not stop DHCP watcher cleanly"
+	return 1
+    fi
+}
+
 vm_start() {
     local _pid
     local _start_wait_max=5
@@ -469,8 +537,12 @@ vm_start() {
 	return 1
     fi
 
-    ${DAEMON} -r -t "${VM_MANAGER_DAEMON_ID}" \
-	"${0}" _manage_vm
+    dhcp_watch_start || :
+
+    if ! ${DAEMON} -r -t "${VM_MANAGER_DAEMON_ID}" \
+	    "${0}" _manage_vm; then
+	dhcp_watch_stop || :
+    fi
 
     for i in $(${SEQ} 0 ${_start_wait_max}); do
 	_pid=$(get_vm_pid)
@@ -487,6 +559,9 @@ vm_start() {
 
     if [ -z "${_pid}" ]; then
 	log warn "Guest is not up after ${_start_wait_max} seconds"
+	if [ -z "$(get_vm_manager_pid)" ]; then
+	    dhcp_watch_stop || :
+	fi
     fi
 }
 
@@ -503,6 +578,7 @@ assert_daemonized() {
 }
 
 quit_daemonization() {
+    dhcp_watch_stop || :
     log info "VM manager: quit daemonization"
     ${KILL} -TERM $PPID
 }
@@ -713,6 +789,7 @@ vm_stop() {
     local _pid
     local _manager_pid
 
+    dhcp_watch_stop || :
     _pid="$(get_vm_pid)"
 
     log info "Stopping guest ${WIFIBOX_VM} run as PID [${_pid}]"

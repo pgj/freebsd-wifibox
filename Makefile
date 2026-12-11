@@ -63,10 +63,17 @@ _SUB_LIST_EXP= 	${SUB_LIST:S/$/!g/:S/^/ -e s!%%/:S/=/%%!/}
 _SCRIPT_SRC=	sbin/wifibox
 _MAN_SRC=	man/wifibox.8
 
-install:
+all: wifibox-dhcp-watch
+
+wifibox-dhcp-watch: wifibox-dhcp-watch.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ ${.ALLSRC}
+
+install: all
 	$(MKDIR) -p $(BINDIR)
 	$(SED) ${_SUB_LIST_EXP} ${_SCRIPT_SRC} > $(BINDIR)/wifibox
 	$(CHMOD) 555 $(BINDIR)/wifibox
+	$(CP) wifibox-dhcp-watch $(BINDIR)/
+	$(CHMOD) 555 $(BINDIR)/wifibox-dhcp-watch
 
 	$(MKDIR) -p $(ETCDIR)/wifibox
 	$(CP) -R etc/* $(ETCDIR)/wifibox/
@@ -79,9 +86,10 @@ install:
 		| $(GZIP) -c > $(MANDIR)/man8/wifibox.8.gz
 	$(LN) -s ${_GUEST_MAN} $(MANDIR)/man5/wifibox-guest.5.gz
 
-.MAIN: clean
+.MAIN: all
 
-clean: ;
+clean:
+	$(RM) wifibox-dhcp-watch
 
 shellcheck:
 	@$(SHELLCHECK) -x ${_SCRIPT_SRC}

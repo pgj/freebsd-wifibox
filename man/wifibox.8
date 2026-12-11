@@ -162,6 +162,49 @@ background_dhclient_wifibox0="YES"
 defaultroute_delay="0"
 .Ed
 .Pp
+When the guest supports DHCP change notifications and the host uses
+.Sy dhcpcd
+version 10.5.3 on
+.Sy wifibox0 ,
+set
+.Cm dhcpcd_renew_on_guest_change Ns = Ns Cm yes
+in
+.Pa %%PREFIX%%/etc/wifibox/core.conf
+to request lease renewal after a guest notification.
+The watcher stays idle when it starts and sends requests only to an
+existing daemon through
+.Pa /var/run/dhcpcd/wifibox0.sock ,
+the IPv4-only interface socket
+.Pa /var/run/dhcpcd/wifibox0-4.sock ,
+or the manager socket
+.Pa /var/run/dhcpcd/sock .
+It watches the modification time of the regular
+.Pa /var/local/wifibox-dhcp-marker
+file in the guest.
+After applying a change to the advertised DHCP options, the guest updates
+the marker's modification time in place with
+.Xr touch 1
+and preserves its inode.
+The host creates the marker if needed.
+.Pp
+If none of these dhcpcd control sockets is listening, the watcher keeps one
+pending notification while it runs and retries with backoff up to
+32 seconds between attempts.
+Temporary socket errors before sending use the same backoff.
+A rejection or an uncertain result after sending ends that attempt and
+is logged.
+After a completed attempt, the watcher waits at least 65 seconds before
+submitting another request.
+The same pause applies before restarting an exited watcher.
+Notifications pending at exit are discarded.
+The host DHCP client continues its ordinary lease acquisition and renewal.
+The acknowledgement reports acceptance of the control request.
+Lease renewal also requires a usable interface and a DHCP server reply.
+.Pp
+Leave this option disabled for
+.Xr dhclient 8 ,
+static addressing, and guests without a notification hook.
+.Pp
 If preferred, static IPv4 address configuration is possible with this
 method.
 Assume that
