@@ -469,8 +469,11 @@ vm_start() {
 	return 1
     fi
 
-    ${DAEMON} -r -t "${VM_MANAGER_DAEMON_ID}" \
-	"${0}" _manage_vm
+    if ! ${DAEMON} -r -t "${VM_MANAGER_DAEMON_ID}" \
+	    "${0}" _manage_vm; then
+	log warn "Could not start VM manager"
+	return 1
+    fi
 
     for i in $(${SEQ} 0 ${_start_wait_max}); do
 	_pid=$(get_vm_pid)
@@ -487,6 +490,9 @@ vm_start() {
 
     if [ -z "${_pid}" ]; then
 	log warn "Guest is not up after ${_start_wait_max} seconds"
+	if [ -z "$(get_vm_manager_pid)" ]; then
+	    return 1
+	fi
     fi
 }
 
@@ -805,7 +811,7 @@ wifibox_start() {
     if has_flag "${_start}" "G"; then
 	assert_vm_can_run
 
-	vm_start
+	vm_start || return 1
 	show_progress
 
 	uds_passthru_start
@@ -934,7 +940,7 @@ wifibox_restart() {
     fi
 
     if has_flag "${_restart}" "G"; then
-	vm_start
+	vm_start || return 1
 	show_progress
 	uds_passthru_start
 	show_progress
